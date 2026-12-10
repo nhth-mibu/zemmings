@@ -171,13 +171,13 @@ fn build(sp: Spec, world: usize, index: usize) -> Level {
     for seg in sp.segs.iter().copied() {
         let x0 = cols.len() as i32;
         match seg {
-            Seg::Flat(n) => cols.extend(std::iter::repeat(h).take(n as usize)),
+            Seg::Flat(n) => cols.extend(std::iter::repeat_n(h, n as usize)),
             Seg::Exit(n) => {
-                cols.extend(std::iter::repeat(h).take(n as usize));
+                cols.extend(std::iter::repeat_n(h, n as usize));
                 exit = (x0 + n / 2, h);
             }
             Seg::ExitAt(n, off) => {
-                cols.extend(std::iter::repeat(h).take(n as usize));
+                cols.extend(std::iter::repeat_n(h, n as usize));
                 exit = (x0 + off, h);
             }
             Seg::Bump(n) => {
@@ -186,7 +186,7 @@ fn build(sp: Spec, world: usize, index: usize) -> Level {
                 }
             }
             Seg::Gap(n) => {
-                cols.extend(std::iter::repeat(0).take(n as usize));
+                cols.extend(std::iter::repeat_n(0, n as usize));
                 ops.push((x0, 0, n, 2.min(h - 2).max(1), Cell::Hazard));
                 let first = steps.len();
                 let mut s = Step::at(Skill::Bridge, x0 - 1, h);
@@ -212,7 +212,7 @@ fn build(sp: Spec, world: usize, index: usize) -> Level {
             }
             Seg::Down(dh) => h -= dh,
             Seg::Hill(hh, n) => {
-                cols.extend(std::iter::repeat(h + hh).take(n as usize));
+                cols.extend(std::iter::repeat_n(h + hh, n as usize));
                 let mut s = Step::at(Skill::Tunnel, x0 - 1, h);
                 s.who = worker;
                 steps.push(s);
@@ -223,14 +223,14 @@ fn build(sp: Spec, world: usize, index: usize) -> Level {
                     "{}: no room for stairs",
                     sp.name
                 );
-                cols.extend(std::iter::repeat(h + hh).take(n as usize));
+                cols.extend(std::iter::repeat_n(h + hh, n as usize));
                 ops.push((x0, h, n, hh, Cell::Steel));
                 let mut s = Step::at(Skill::Stairs, x0 - hh, h);
                 s.who = worker;
                 steps.push(s);
             }
             Seg::Shaft(d, n) => {
-                cols.extend(std::iter::repeat(h).take(n as usize));
+                cols.extend(std::iter::repeat_n(h, n as usize));
                 ops.push((x0 + 2, h - d, n - 2, 2, Cell::Air));
                 ops.push((x0 + n - 2, h - d + 2, 1, TOP, Cell::Steel));
                 let mut s = Step::at(Skill::Drill, x0 + 3, h);
@@ -239,7 +239,7 @@ fn build(sp: Spec, world: usize, index: usize) -> Level {
                 h -= d;
             }
             Seg::Tower(hh, n) => {
-                cols.extend(std::iter::repeat(h + hh).take(n as usize));
+                cols.extend(std::iter::repeat_n(h + hh, n as usize));
                 ops.push((x0, h, 1, hh, Cell::Steel));
                 let mut t = h + hh - 2;
                 while t > h {
@@ -739,10 +739,11 @@ impl SolutionPlayer {
             }
             if let Who::FirstSpawns(n) = st.who {
                 for wi in 0..sim.walkers.len() {
-                    if (sim.walkers[wi].id as u32) < n && self.given[i] <= sim.walkers[wi].id {
-                        if sim.assign(wi, st.skill) {
-                            self.given[i] = sim.walkers[wi].id + 1;
-                        }
+                    if sim.walkers[wi].id < n
+                        && self.given[i] <= sim.walkers[wi].id
+                        && sim.assign(wi, st.skill)
+                    {
+                        self.given[i] = sim.walkers[wi].id + 1;
                     }
                 }
                 if self.given[i] >= n || sim.spawned >= sim.level.count {

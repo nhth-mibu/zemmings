@@ -565,7 +565,7 @@ fn load_level(
     // A player's pick beats a demo reload sent in the same frame.
     let mut req: Option<LoadLevel> = None;
     for e in ev.read() {
-        if req.map_or(true, |r| r.demo || !e.demo) {
+        if req.is_none_or(|r| r.demo || !e.demo) {
             req = Some(*e);
         }
     }
@@ -575,6 +575,9 @@ fn load_level(
     }
     game.decor_dirty = false;
     if let Some(r) = req {
+        if r.world >= game.levels.len() || r.index >= game.levels[r.world].len() {
+            return;
+        }
         game.world = r.world;
         game.index = r.index;
         game.demo = r.demo;
@@ -1668,6 +1671,7 @@ fn update_particles(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn ambient_particles(
     mut commands: Commands,
     time: Res<Time>,
@@ -1683,12 +1687,15 @@ fn ambient_particles(
         return;
     }
     let cap = if settings.particles >= 3 { 160 } else { 70 };
-    *acc += time.delta_secs() * if settings.particles >= 3 { 30.0 } else { 14.0 };
+    let dt = time.delta_secs().min(0.1);
+    *acc += dt * if settings.particles >= 3 { 30.0 } else { 14.0 };
     let mut r = Rng(*seed | 1);
+    let mut count = q.iter().len();
     while *acc > 1.0 {
         *acc -= 1.0;
-        if q.iter().len() >= cap {
-            continue;
+        if count >= cap {
+            *acc = 0.0;
+            break;
         }
         let span = rig.dist * 0.9;
         let x = rig.target.x + (r.f() - 0.5) * span * 1.6;
@@ -1732,6 +1739,7 @@ fn ambient_particles(
             Transform::from_xyz(x, y, z).with_scale(Vec3::splat(size)),
             NotShadowCaster,
         ));
+        count += 1;
     }
     *seed = r.0;
 }
@@ -2460,6 +2468,7 @@ fn animate_doomed(
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn animate_props(
     time: Res<Time>,
     mut spin: Query<(&Spin, &mut Transform), Without<Bob>>,
@@ -2505,6 +2514,9 @@ fn camera_input(
     if !in_play {
         motion.clear();
         wheel.clear();
+        touch.pinch = None;
+        touch.moved = false;
+        touch.on_ui = false;
         if game.demo {
             // Follow the crowd in the attract demo.
             let alive: Vec<f32> = game
@@ -2557,7 +2569,12 @@ fn camera_input(
     }
     if active.len() == 1 {
         let p = active[0];
-        let delta = p - touch.last;
+        let was_pinch = touch.pinch.take().is_some();
+        let delta = if was_pinch {
+            Vec2::ZERO
+        } else {
+            p - touch.last
+        };
         touch.last = p;
         if p.distance(touch.start) > 14.0 {
             touch.moved = true;
@@ -2566,7 +2583,6 @@ fn camera_input(
             d.x -= delta.x * rig.dist * 0.0016;
             d.y += delta.y * rig.dist * 0.0016;
         }
-        touch.pinch = None;
     } else if active.len() == 2 {
         let span = active[0].distance(active[1]).max(1.0);
         if let Some(prev) = touch.pinch {
@@ -2798,10 +2814,10 @@ fn update_render_size(
     mut images: ResMut<Assets<Image>>,
 ) {
     let Ok(window) = windows.single() else { return };
-    let (pw, ph) = (
-        window.physical_width().max(1),
-        window.physical_height().max(1),
-    );
+    if window.physical_width() == 0 || window.physical_height() == 0 {
+        return;
+    }
+    let (pw, ph) = (window.physical_width(), window.physical_height());
     let aspect = pw as f32 / ph as f32;
     let target_h = crate::settings::RESOLUTIONS[settings.resolution.min(4)].1;
     let size = if target_h == 0 {
@@ -2809,7 +2825,12 @@ fn update_render_size(
     } else {
         UVec2::new((target_h as f32 * aspect).round() as u32, target_h)
     };
-    let size = size.clamp(UVec2::splat(64), UVec2::splat(8192));
+    let max_dim = if cfg!(target_arch = "wasm32") {
+        4096
+    } else {
+        8192
+    };
+    let size = size.clamp(UVec2::splat(64), UVec2::splat(max_dim));
     if size != view.size {
         view.size = size;
         if let Some(img) = images.get_mut(&view.image) {

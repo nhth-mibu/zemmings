@@ -87,8 +87,22 @@ impl Settings {
         self.particles = pa;
     }
 
+    pub fn sanitize(&mut self) {
+        self.display = self.display.min(DISPLAY_MODES.len() - 1);
+        self.resolution = self.resolution.min(RESOLUTIONS.len() - 1);
+        self.processor = self.processor.min(PROCESSORS.len() - 1);
+        self.preset = self.preset.min(PRESETS.len() - 1);
+        self.shadows = self.shadows.min(SHADOWS.len() - 1);
+        self.msaa = self.msaa.min(MSAA.len() - 1);
+        self.detail = self.detail.min(LEVELS4.len() - 1);
+        self.particles = self.particles.min(LEVELS4.len() - 1);
+        self.volume = self.volume.min(10);
+    }
+
     pub fn load() -> Settings {
-        read_json(&path("settings.json")).unwrap_or_default()
+        let mut s: Settings = read_json(&path("settings.json")).unwrap_or_default();
+        s.sanitize();
+        s
     }
 
     pub fn save(&self) {
@@ -188,5 +202,36 @@ fn read_json<T: for<'a> Deserialize<'a>>(p: &PathBuf) -> Option<T> {
 fn write_json<T: Serialize>(p: &PathBuf, v: &T) {
     if let (Some(st), Ok(text)) = (storage(), serde_json::to_string(v)) {
         let _ = st.set_item(&key(p), &text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_clamps_out_of_range_settings() {
+        let raw = r#"{
+            "display": 999,
+            "resolution": 999,
+            "processor": 999,
+            "preset": 999,
+            "shadows": 999,
+            "msaa": 999,
+            "detail": 999,
+            "particles": 999,
+            "volume": 999
+        }"#;
+        let mut s: Settings = serde_json::from_str(raw).expect("valid json");
+        s.sanitize();
+        assert_eq!(s.display, DISPLAY_MODES.len() - 1);
+        assert_eq!(s.resolution, RESOLUTIONS.len() - 1);
+        assert_eq!(s.processor, PROCESSORS.len() - 1);
+        assert_eq!(s.preset, PRESETS.len() - 1);
+        assert_eq!(s.shadows, SHADOWS.len() - 1);
+        assert_eq!(s.msaa, MSAA.len() - 1);
+        assert_eq!(s.detail, LEVELS4.len() - 1);
+        assert_eq!(s.particles, LEVELS4.len() - 1);
+        assert_eq!(s.volume, 10);
     }
 }
