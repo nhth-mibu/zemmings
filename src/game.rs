@@ -1764,24 +1764,26 @@ fn spawn_walker(commands: &mut Commands, kit: &Kit, id: u32) -> Entity {
                 b.spawn((
                     Mesh3d(cap()),
                     MeshMaterial3d(kit.body.clone()),
-                    Transform::from_xyz(0.0, 0.09, 0.0).with_scale(Vec3::new(0.075, 0.045, 0.058)),
+                    Transform::from_xyz(0.0, 0.105, 0.0).with_scale(Vec3::new(0.075, 0.054, 0.058)),
                 ));
                 b.spawn((
                     Mesh3d(cap()),
                     MeshMaterial3d(kit.legs.clone()),
                     Transform::from_xyz(0.0, 0.01, 0.0).with_scale(Vec3::new(0.072, 0.012, 0.056)),
                 ));
+                // Neck: joins the head to the shirt, so the head does not float.
                 b.spawn((
-                    Mesh3d(sp()),
+                    Mesh3d(cap()),
                     MeshMaterial3d(kit.skin.clone()),
-                    Transform::from_xyz(0.0, 0.215, 0.0).with_scale(Vec3::splat(0.022)),
+                    Transform::from_xyz(0.0, 0.2, 0.0).with_scale(Vec3::new(0.03, 0.02, 0.03)),
                 ));
                 b.spawn((
                     Mesh3d(sp()),
                     MeshMaterial3d(kit.skin.clone()),
                     Transform::from_xyz(0.0, 0.285, 0.0).with_scale(Vec3::new(0.075, 0.08, 0.072)),
                 ));
-                // Brown hair: a cap plus a tall swept-up quiff.
+                // Brown hair: a cap plus a tall pompadour that zigzags like a "Z" seen from
+                // the side: forward over the brow, back up, then forward again on top.
                 b.spawn((
                     Mesh3d(sp()),
                     MeshMaterial3d(hair.clone()),
@@ -1789,13 +1791,12 @@ fn spawn_walker(commands: &mut Commands, kit: &Kit, id: u32) -> Entity {
                         .with_scale(Vec3::new(0.079, 0.062, 0.076)),
                 ));
                 for (y, z, tilt, sx, sy, sz) in [
-                    (0.37f32, 0.0f32, 0.35f32, 0.06f32, 0.075f32, 0.06f32),
-                    (0.425, 0.035, 0.7, 0.05, 0.07, 0.045),
-                    (0.46, 0.075, 1.1, 0.04, 0.055, 0.032),
-                    (0.465, 0.11, 1.7, 0.028, 0.04, 0.022),
+                    (0.365f32, 0.02f32, FRAC_PI_2, 0.07f32, 0.053f32, 0.032f32),
+                    (0.415, 0.025, -0.965, 0.064, 0.057, 0.03),
+                    (0.468, 0.045, 1.5, 0.058, 0.06, 0.03),
                 ] {
                     b.spawn((
-                        Mesh3d(sp()),
+                        Mesh3d(cap()),
                         MeshMaterial3d(hair.clone()),
                         Transform::from_xyz(0.0, y, z)
                             .with_rotation(Quat::from_rotation_x(tilt))
