@@ -1,0 +1,28 @@
+[package]
+name = "bloomtrek"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Bloomtrek: a colorful 3D puzzle game about guiding a crowd of little walkers home."
+
+[workspace]
+members = ["core"]
+
+[dependencies]
+bloomtrek_core = { path = "core" }
+bevy = { version = "0.16.1", features = ["wav", "wayland"] }
+wgpu = "24"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "6"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
