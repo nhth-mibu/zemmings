@@ -558,9 +558,12 @@ fn load_level(
     settings: Res<Settings>,
     kit: Res<Kit>,
 ) {
-    let mut req = None;
+    // A player's pick beats a demo reload sent in the same frame.
+    let mut req: Option<LoadLevel> = None;
     for e in ev.read() {
-        req = Some(*e);
+        if req.map_or(true, |r| r.demo || !e.demo) {
+            req = Some(*e);
+        }
     }
     let decor_only = req.is_none() && game.decor_dirty;
     if req.is_none() && !decor_only {
@@ -1292,7 +1295,14 @@ impl MeshBuf {
         }
     }
 
-    fn into_mesh(self) -> Mesh {
+    fn into_mesh(mut self) -> Mesh {
+        // WebGL cannot upload empty buffers: give an empty mesh one invisible triangle.
+        if self.idx.is_empty() {
+            self.pos = vec![[0.0, -500.0, 0.0]; 3];
+            self.nor = vec![[0.0, 1.0, 0.0]; 3];
+            self.col = vec![[0.0, 0.0, 0.0, 0.0]; 3];
+            self.idx = vec![0, 1, 2];
+        }
         Mesh::new(
             PrimitiveTopology::TriangleList,
             RenderAssetUsages::default(),
@@ -1454,7 +1464,7 @@ fn tick_sim(
 ) {
     game.ticking = false;
     let dt = time.delta_secs().min(0.1);
-    if game.demo && game.sim.finished {
+    if game.demo && game.sim.finished && ui.screen != Screen::Play {
         game.demo_wait += dt;
         if game.demo_wait > 2.5 {
             let n = game.demo_next;
