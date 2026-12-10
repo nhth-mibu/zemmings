@@ -81,7 +81,13 @@ fn main() {
     };
     let window = Window {
         title: "Zemmings".into(),
-        resolution: WindowResolution::new(1600.0, 900.0),
+        resolution: std::env::var("ZEMMINGS_WIN")
+            .ok()
+            .and_then(|v| {
+                let (a, b) = v.split_once("x")?;
+                Some(WindowResolution::new(a.parse().ok()?, b.parse().ok()?))
+            })
+            .unwrap_or(WindowResolution::new(1600.0, 900.0)),
         present_mode: if settings.vsync {
             PresentMode::AutoVsync
         } else {

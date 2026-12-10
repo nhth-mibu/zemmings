@@ -114,6 +114,8 @@ pub struct CamRig {
     pub goal_yaw: f32,
     pub pitch: f32,
     pub bounds: Vec2,
+    /// Extra zoom for small screens (1.0 on desktop, ~0.55 on phones).
+    pub small: f32,
 }
 
 #[derive(Component)]
@@ -509,6 +511,7 @@ pub fn setup_scene(
         goal_yaw: 0.0,
         pitch: -0.2,
         bounds: Vec2::new(40.0, 20.0),
+        small: 1.0,
     });
     let levels = all_levels();
     let sim = Sim::new(&levels[0][0]);
@@ -557,6 +560,7 @@ fn load_level(
     mut ambient: ResMut<AmbientLight>,
     settings: Res<Settings>,
     kit: Res<Kit>,
+    windows: Query<&Window, With<PrimaryWindow>>,
 ) {
     // A player's pick beats a demo reload sent in the same frame.
     let mut req: Option<LoadLevel> = None;
@@ -607,7 +611,18 @@ fn load_level(
         (ex + 14.0).min(w * 0.5).max(ex)
     };
     if req.is_some() {
-        rig.goal_target = Vec3::new(start_x, h * 0.42, 0.0);
+        // Zoomed-in phones start on the entrance's ground level instead of the level's middle.
+        let short = windows
+            .single()
+            .map(|w| w.width().min(w.height()))
+            .unwrap_or(900.0);
+        let zoom = 1.0 - ((short - 420.0) / 380.0).clamp(0.0, 1.0);
+        let start_y = if game.demo {
+            h * 0.42
+        } else {
+            h * 0.42 + (lv.entrance.1 as f32 - 2.5 - h * 0.42) * zoom
+        };
+        rig.goal_target = Vec3::new(start_x, start_y, 0.0);
         rig.goal_dist = if game.demo {
             fit_h * 1.05
         } else {
@@ -2599,14 +2614,22 @@ fn camera_apply(
     mut cam: Query<&mut Transform, With<MainCam>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut aspect_k: Local<f32>,
+    game: Res<Game>,
 ) {
     // Narrow or square screens (portrait phones, unfolded foldables) pull the camera back so
     // about as much of the level stays in view; this re-fits instantly on fold or rotate.
-    let aspect = windows
+    let (aspect, short) = windows
         .single()
-        .map(|w| w.width() / w.height().max(1.0))
-        .unwrap_or(16.0 / 9.0);
-    let target_k = (1.6 / aspect).max(1.0).powf(0.75);
+        .map(|w| (w.width() / w.height().max(1.0), w.width().min(w.height())))
+        .unwrap_or((16.0 / 9.0, 900.0));
+    // Phones: zoom in so the zemmings stay big enough to see and tap (drag to pan).
+    let small = if game.demo {
+        1.0
+    } else {
+        0.55 + 0.45 * ((short - 420.0) / 380.0).clamp(0.0, 1.0)
+    };
+    rig.small = small;
+    let target_k = (1.6 / aspect).max(1.0).powf(0.75) * small;
     if *aspect_k == 0.0 || (*aspect_k - target_k).abs() > 0.3 {
         *aspect_k = target_k;
     }
