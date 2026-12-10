@@ -41,6 +41,9 @@ fn autoplay(mut game: ResMut<Game>, mut ui: ResMut<UiState>, mut load: EventWrit
     let (Ok(w), Ok(i)) = (w.parse::<usize>(), i.parse::<usize>()) else {
         return;
     };
+    if w == 0 || i == 0 || w > game.levels.len() || i > game.levels[w - 1].len() {
+        return;
+    }
     game.autoplay = std::env::var("ZEMMINGS_NOSOLVE").is_err();
     ui.screen = Screen::Play;
     ui.overlay = Overlay::None;

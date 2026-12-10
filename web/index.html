@@ -39,7 +39,7 @@
     const Patched = function (...a) { const c = new Base(...a); contexts.push(c); return c; };
     Patched.prototype = Base.prototype;
     window.AudioContext = window.webkitAudioContext = Patched;
-    const resume = () => contexts.forEach(c => c.state !== 'running' && c.resume());
+    const resume = () => contexts.forEach(c => { if (c.state === 'suspended') c.resume().catch(() => {}); });
     ['pointerdown', 'touchend', 'keydown'].forEach(e => document.addEventListener(e, resume, { capture: true }));
   })();
 </script>
@@ -51,19 +51,26 @@
     const res = await fetch('./pkg/zemmings_bg.wasm');
     if (!res.ok) throw new Error('Could not download the game (' + res.status + ')');
     const total = +res.headers.get('content-length') || 0;
-    const reader = res.body.getReader();
-    const chunks = []; let got = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value); got += value.length;
-      bar.style.width = total ? (100 * got / total).toFixed(1) + '%' : Math.min(95, got / 2e5) + '%';
-      msg.textContent = 'Loading… ' + (got / 1048576).toFixed(1) + (total ? ' of ' + (total / 1048576).toFixed(1) : '') + ' MB';
+    let bytes;
+    let got = 0;
+    if (res.body) {
+      const reader = res.body.getReader();
+      const chunks = [];
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value); got += value.length;
+        bar.style.width = total ? (100 * got / total).toFixed(1) + '%' : Math.min(95, got / 2e5) + '%';
+        msg.textContent = 'Loading… ' + (got / 1048576).toFixed(1) + (total ? ' of ' + (total / 1048576).toFixed(1) : '') + ' MB';
+      }
+      bytes = new Uint8Array(got); let o = 0;
+      for (const c of chunks) { bytes.set(c, o); o += c.length; }
+    } else {
+      bytes = new Uint8Array(await res.arrayBuffer());
+      got = bytes.length;
+      bar.style.width = '100%';
     }
-    const bytes = new Uint8Array(got); let o = 0;
-    for (const c of chunks) { bytes.set(c, o); o += c.length; }
     msg.textContent = 'Starting…';
-    setTimeout(() => { const l = document.getElementById('loader'); l.style.opacity = 0; setTimeout(() => l.remove(), 450); }, 1200);
     try {
       console.log('zemmings: instantiating', got, 'bytes');
       await init({ module_or_path: bytes });
@@ -72,6 +79,12 @@
       // Bevy hands control to the browser's event loop by throwing; that is expected.
       if (!String(e).includes('Using exceptions for control flow')) { console.error('zemmings:', e); throw e; }
     }
+    setTimeout(() => {
+      const l = document.getElementById('loader');
+      if (!l) return;
+      l.style.opacity = 0;
+      setTimeout(() => l.remove(), 450);
+    }, 600);
   }
   load().catch(e => { msg.textContent = 'Sorry, the game could not start: ' + e.message; });
 </script>
