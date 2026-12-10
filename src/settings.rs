@@ -61,6 +61,11 @@ impl Default for Settings {
             cpu_pending: false,
         };
         s.apply_preset(2);
+        if cfg!(target_arch = "wasm32") {
+            // Phones and browsers: lighter defaults.
+            s.apply_preset(1);
+            s.resolution = 1;
+        }
         s
     }
 }
@@ -138,21 +143,50 @@ impl Progress {
 
 fn dir() -> PathBuf {
     let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join("bloomtrek")
+    base.join("zemmings")
 }
 
 fn path(name: &str) -> PathBuf {
     dir().join(name)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn read_json<T: for<'a> Deserialize<'a>>(p: &PathBuf) -> Option<T> {
     let text = std::fs::read_to_string(p).ok()?;
     serde_json::from_str(&text).ok()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn write_json<T: Serialize>(p: &PathBuf, v: &T) {
     let _ = std::fs::create_dir_all(dir());
     if let Ok(text) = serde_json::to_string_pretty(v) {
         let _ = std::fs::write(p, text);
+    }
+}
+
+// In the browser, settings and progress live in localStorage.
+#[cfg(target_arch = "wasm32")]
+fn storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok()?
+}
+
+#[cfg(target_arch = "wasm32")]
+fn key(p: &PathBuf) -> String {
+    format!(
+        "zemmings/{}",
+        p.file_name().and_then(|f| f.to_str()).unwrap_or("data")
+    )
+}
+
+#[cfg(target_arch = "wasm32")]
+fn read_json<T: for<'a> Deserialize<'a>>(p: &PathBuf) -> Option<T> {
+    let text = storage()?.get_item(&key(p)).ok()??;
+    serde_json::from_str(&text).ok()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn write_json<T: Serialize>(p: &PathBuf, v: &T) {
+    if let (Some(st), Ok(text)) = (storage(), serde_json::to_string(v)) {
+        let _ = st.set_item(&key(p), &text);
     }
 }

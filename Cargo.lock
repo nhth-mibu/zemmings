@@ -1459,22 +1459,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bloomtrek"
-version = "0.1.0"
-dependencies = [
- "bevy",
- "bloomtrek_core",
- "dirs",
- "serde",
- "serde_json",
- "wgpu",
-]
-
-[[package]]
-name = "bloomtrek_core"
-version = "0.1.0"
-
-[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5541,6 +5525,24 @@ name = "yazi"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac366ea532fa8ee6a992cec9dea525b1dc284e69702f36c2ab5fbebadc81ec86"
+
+[[package]]
+name = "zemmings"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "dirs",
+ "getrandom 0.2.17",
+ "serde",
+ "serde_json",
+ "web-sys",
+ "wgpu",
+ "zemmings_core",
+]
+
+[[package]]
+name = "zemmings_core"
+version = "0.1.0"
 
 [[package]]
 name = "zeno"

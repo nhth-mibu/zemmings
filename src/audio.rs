@@ -22,9 +22,15 @@ pub enum Sfx {
     Win,
     Lose,
     Denied,
+    Boing,
+    Whee,
+    Gulp,
 }
 
-const ALL: [Sfx; 13] = [
+const ALL: [Sfx; 16] = [
+    Sfx::Boing,
+    Sfx::Whee,
+    Sfx::Gulp,
     Sfx::Spawn,
     Sfx::Assign,
     Sfx::Land,
@@ -182,6 +188,18 @@ fn synth(s: Sfx) -> Vec<f32> {
             &[(523.0, 0.3), (659.0, 0.3), (784.0, 0.3), (1047.0, 0.35)],
             0.14,
         ),
+        Sfx::Boing => tone(0.55, |t| {
+            let f = 180.0 + 120.0 * (TAU * 14.0 * t).sin() * (1.0 - t / 0.55);
+            0.4 * env(t, 0.005, 0.55) * (TAU * f * t).sin()
+        }),
+        Sfx::Whee => tone(0.8, |t| {
+            let f = 500.0 + 1700.0 * (t / 0.8).powf(0.7);
+            0.3 * env(t, 0.02, 0.8) * (TAU * f * t + 3.0 * (TAU * 6.0 * t).sin()).sin()
+        }),
+        Sfx::Gulp => tone(0.5, |t| {
+            let f = 260.0 - 180.0 * t + 60.0 * (TAU * 9.0 * t).sin();
+            0.35 * env(t, 0.01, 0.5) * (TAU * f * t).sin()
+        }),
         Sfx::Lose => notes(&[(440.0, 0.3), (392.0, 0.3), (330.0, 0.3)], 0.2),
     }
 }

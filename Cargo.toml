@@ -1,26 +1,39 @@
 [package]
-name = "bloomtrek"
+name = "zemmings"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Bloomtrek: a colorful 3D puzzle game about guiding a crowd of little walkers home."
+description = "Zemmings: a colorful 3D puzzle game about guiding a crowd of little walkers home."
 
 [workspace]
 members = ["core"]
 
 [dependencies]
-bloomtrek_core = { path = "core" }
+zemmings_core = { path = "core" }
 bevy = { version = "0.16.1", features = ["wav", "wayland"] }
-wgpu = "24"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "6"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = "24"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-sys = { version = "0.3", features = ["Window", "Storage"] }
+getrandom02 = { package = "getrandom", version = "0.2", features = ["js"] }
 
 [profile.dev]
 opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 3
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = false
 
 [profile.release]
 lto = "thin"

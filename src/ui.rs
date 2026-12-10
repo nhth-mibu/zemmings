@@ -6,7 +6,7 @@ use crate::settings::*;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy::render::renderer::RenderAdapterInfo;
-use bloomtrek_core::*;
+use zemmings_core::*;
 
 pub struct UiPlugin;
 
@@ -15,7 +15,14 @@ impl Plugin for UiPlugin {
         app.add_systems(Startup, setup_ui.after(crate::game::setup_scene))
             .add_systems(
                 Update,
-                (button_actions, rebuild_ui, update_hud, button_hover).chain(),
+                (
+                    scale_ui,
+                    button_actions,
+                    rebuild_ui,
+                    update_hud,
+                    button_hover,
+                )
+                    .chain(),
             );
     }
 }
@@ -158,6 +165,21 @@ fn setup_ui(
     });
 }
 
+/// Shrinks the whole interface on small screens such as phones.
+fn scale_ui(
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    mut scale: ResMut<UiScale>,
+) {
+    let Ok(w) = windows.single() else { return };
+    // Works for phones, tablets and foldables in any posture: fit the tighter side.
+    let s = (w.width() / 1180.0).min(w.height() / 760.0).clamp(0.4, 1.0);
+    if (scale.0 - s).abs() > 0.01 {
+        scale.0 = s;
+    }
+}
+
+const WEB: bool = cfg!(target_arch = "wasm32");
+
 // ---------- helpers ----------
 
 struct B<'a> {
@@ -281,14 +303,14 @@ fn rebuild_ui(
                 },))
                     .with_children(|t| {
                         t.spawn((
-                            b.text("Bloomtrek", 112.0, Color::WHITE),
+                            b.text("Zemmings", 112.0, Color::WHITE),
                             TextShadow {
                                 offset: Vec2::new(4.0, 6.0),
                                 color: Color::srgba(0.1, 0.05, 0.25, 0.6),
                             },
                         ));
                         t.spawn((
-                            b.text("Guide the bloomlings home", 30.0, Color::WHITE),
+                            b.text("Guide the zemmings home", 30.0, Color::WHITE),
                             TextShadow::default(),
                         ));
                     });
@@ -296,7 +318,9 @@ fn rebuild_ui(
                     button(q, &b, "Play", Action::Play, 300.0, true);
                     button(q, &b, "How to play", Action::OpenHelp, 300.0, false);
                     button(q, &b, "Settings", Action::OpenSettings, 300.0, false);
-                    button(q, &b, "Quit", Action::Quit, 300.0, false);
+                    if !WEB {
+                        button(q, &b, "Quit", Action::Quit, 300.0, false);
+                    }
                 });
             });
         }
@@ -493,7 +517,7 @@ fn rebuild_ui(
             commands.entity(root).with_children(|p| {
                 panel(p, 760.0, |q| {
                     q.spawn(b.text("How to play", 40.0, Color::WHITE));
-                    q.spawn(b.text("Bloomlings drop from the ring and walk until something turns them. Get enough of them into the glowing gate before time runs out. Pick a skill below, then click a bloomling to give it that skill.", 19.0, LIGHT));
+                    q.spawn(b.text("Zemmings drop from the ring and walk until something turns them. Get enough of them into the glowing gate before time runs out. Pick a skill below, then click a zemming to give it that skill.", 19.0, LIGHT));
                     q.spawn(Node { height: Val::Px(10.0), ..default() });
                     for (i, s) in Skill::ALL.iter().enumerate() {
                         q.spawn(Node { flex_direction: FlexDirection::Row, width: Val::Percent(100.0), margin: UiRect::vertical(Val::Px(3.0)), ..default() })
@@ -525,7 +549,7 @@ fn rebuild_ui(
             commands.entity(root).with_children(|p| {
                 panel(p, 720.0, |q| {
                     q.spawn(b.text("Settings", 40.0, Color::WHITE));
-                    let rows: Vec<(&str, String, Key)> = vec![
+                    let mut rows: Vec<(&str, String, Key)> = vec![
                         (
                             "Display mode",
                             DISPLAY_MODES[settings.display].into(),
@@ -547,7 +571,15 @@ fn rebuild_ui(
                             Key::Preset,
                         ),
                         ("Shadows", SHADOWS[settings.shadows].into(), Key::Shadows),
-                        ("Anti-aliasing", MSAA[settings.msaa].into(), Key::Msaa),
+                        (
+                            "Anti-aliasing",
+                            if WEB && settings.msaa == 1 {
+                                "4× MSAA".into()
+                            } else {
+                                MSAA[settings.msaa].into()
+                            },
+                            Key::Msaa,
+                        ),
                         ("Bloom glow", onoff(settings.bloom), Key::Bloom),
                         (
                             "Scenery detail",
@@ -568,6 +600,9 @@ fn rebuild_ui(
                         ),
                         ("Unlock all levels", onoff(settings.unlock_all), Key::Unlock),
                     ];
+                    if WEB {
+                        rows.retain(|r| !matches!(r.2, Key::Display | Key::Processor | Key::Vsync));
+                    }
                     for (label, value, key) in rows {
                         q.spawn(Node {
                             flex_direction: FlexDirection::Row,

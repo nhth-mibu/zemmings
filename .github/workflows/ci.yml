@@ -18,6 +18,6 @@ jobs:
       - name: Install system libraries
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev pkg-config
       - name: Level solutions
-        run: cargo test -p bloomtrek_core --release
+        run: cargo test -p zemmings_core --release
       - name: Check game
         run: cargo check

@@ -9,15 +9,17 @@ mod ui;
 
 use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
 use bevy::prelude::*;
+#[cfg(not(target_arch = "wasm32"))]
 use bevy::render::renderer::{initialize_renderer, RenderInstance, WgpuWrapper};
-use bevy::render::settings::{
-    Backends, PowerPreference, RenderCreation, RenderResources, WgpuSettings,
-};
+#[cfg(not(target_arch = "wasm32"))]
+use bevy::render::settings::{Backends, RenderResources};
+use bevy::render::settings::{PowerPreference, RenderCreation, WgpuSettings};
 use bevy::render::RenderPlugin;
 use bevy::window::{
     MonitorSelection, PresentMode, VideoModeSelection, WindowMode, WindowResolution,
 };
 use settings::{Progress, Settings};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 
 fn main() {
@@ -48,6 +50,12 @@ fn main() {
         power_preference: power,
         ..default()
     };
+    #[cfg(target_arch = "wasm32")]
+    let render_creation = {
+        settings.processor = 0;
+        RenderCreation::Automatic(wgpu)
+    };
+    #[cfg(not(target_arch = "wasm32"))]
     let render_creation = if settings.processor == 3 {
         match cpu_renderer(&wgpu) {
             Some(r) => {
@@ -72,7 +80,7 @@ fn main() {
         _ => WindowMode::Windowed,
     };
     let window = Window {
-        title: "Bloomtrek".into(),
+        title: "Zemmings".into(),
         resolution: WindowResolution::new(1600.0, 900.0),
         present_mode: if settings.vsync {
             PresentMode::AutoVsync
@@ -80,6 +88,9 @@ fn main() {
             PresentMode::AutoNoVsync
         },
         mode,
+        canvas: Some("#zemmings".into()),
+        fit_canvas_to_parent: true,
+        prevent_default_event_handling: true,
         ..default()
     };
 
@@ -119,6 +130,7 @@ fn main() {
 }
 
 /// Builds a renderer on the system's software (CPU) adapter, if there is one.
+#[cfg(not(target_arch = "wasm32"))]
 fn cpu_renderer(settings: &WgpuSettings) -> Option<RenderCreation> {
     let backends = settings.backends.unwrap_or(Backends::all());
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {

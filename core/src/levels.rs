@@ -362,7 +362,7 @@ fn specs() -> Vec<Vec<Spec>> {
     let meadow = vec![
         spec(
             "First Steps",
-            "Just watch them walk. Bloomlings love the glowing gate.",
+            "Just watch them walk. Zemmings love the glowing gate.",
             vec![Flat(12), Bump(6), Flat(6), Down(2), Exit(12)],
         )
         .n(10, 5),

@@ -15,10 +15,10 @@ use bevy::render::camera::RenderTarget;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::window::PrimaryWindow;
-use bloomtrek_core::*;
-use bloomtrek_core::{Event, State};
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use zemmings_core::*;
+use zemmings_core::{Event, State};
 
 pub const DEPTH: f32 = 2.4;
 
@@ -36,6 +36,7 @@ impl Plugin for GamePlugin {
                     tick_sim,
                     rebuild_terrain,
                     sync_walkers,
+                    animate_doomed,
                     animate_props,
                     update_particles,
                     ambient_particles,
@@ -79,6 +80,7 @@ pub struct Game {
     pub demo_next: usize,
     pub decor_dirty: bool,
     pub autoplay: bool,
+    pub ticking: bool,
 }
 
 impl Game {
@@ -90,6 +92,9 @@ impl Game {
             return true;
         }
         !self.paused && ui.overlay == Overlay::None && ui.screen == Screen::Play
+    }
+    pub fn running_any(&self) -> bool {
+        self.ticking
     }
 }
 
@@ -146,13 +151,26 @@ struct WalkerVis {
 #[derive(Component)]
 struct Part(PartKind);
 
+/// A walker whose rescue went wrong, playing its cartoon exit.
+#[derive(Component)]
+struct Doomed {
+    kind: Death,
+    t: f32,
+    vel: Vec3,
+    base: Vec3,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum PartKind {
     Body,
-    FootL,
-    FootR,
-    HandL,
-    HandR,
+    LegL,
+    LegR,
+    ShinL,
+    ShinR,
+    ArmL,
+    ArmR,
+    ForeL,
+    ForeR,
     Parasol,
     Helmet,
     Carry,
@@ -172,6 +190,21 @@ struct Particle {
 #[derive(Resource, Default)]
 struct VisMap(HashMap<u32, Entity>);
 
+/// Where each walker (by index) is drawn this frame, for precise picking.
+#[derive(Resource, Default)]
+pub struct VisPos(pub HashMap<usize, Vec3>);
+
+#[derive(Resource, Default)]
+pub struct TouchState {
+    start: Vec2,
+    start_time: f32,
+    moved: bool,
+    on_ui: bool,
+    last: Vec2,
+    pinch: Option<f32>,
+    pub tap: Option<Vec2>,
+}
+
 #[derive(Resource)]
 pub struct Kit {
     sphere: Handle<Mesh>,
@@ -180,6 +213,7 @@ pub struct Kit {
     cyl: Handle<Mesh>,
     torus: Handle<Mesh>,
     body: Handle<StandardMaterial>,
+    #[allow(dead_code)]
     belly: Handle<StandardMaterial>,
     white: Handle<StandardMaterial>,
     black: Handle<StandardMaterial>,
@@ -288,7 +322,7 @@ pub fn setup_scene(
         },
         TextureDimension::D2,
         &[0, 0, 0, 255],
-        TextureFormat::Bgra8UnormSrgb,
+        TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::default(),
     );
     image.texture_descriptor.usage =
@@ -385,8 +419,8 @@ pub fn setup_scene(
         cyl: meshes.add(Cylinder::new(1.0, 1.0)),
         torus: meshes.add(Torus::new(0.85, 1.0)),
         body: mats.add(StandardMaterial {
-            base_color: hex("ff8a65"),
-            perceptual_roughness: 0.45,
+            base_color: hex("e0322f"),
+            perceptual_roughness: 0.55,
             ..default()
         }),
         belly: mats.add(StandardMaterial {
@@ -410,7 +444,7 @@ pub fn setup_scene(
             ..default()
         }),
         feet: mats.add(StandardMaterial {
-            base_color: hex("8a3f3a"),
+            base_color: hex("3b2618"),
             perceptual_roughness: 0.7,
             ..default()
         }),
@@ -443,13 +477,13 @@ pub fn setup_scene(
             ..default()
         }),
         legs: mats.add(StandardMaterial {
-            base_color: hex("5a3d7a"),
+            base_color: hex("2f63c9"),
             perceptual_roughness: 0.7,
             ..default()
         }),
         petal: mats.add(StandardMaterial {
-            base_color: hex("ff6fa8"),
-            perceptual_roughness: 0.5,
+            base_color: hex("7a4826"),
+            perceptual_roughness: 0.8,
             ..default()
         }),
         particle: pm,
@@ -464,6 +498,8 @@ pub fn setup_scene(
     ));
     commands.insert_resource(kit);
     commands.insert_resource(VisMap::default());
+    commands.insert_resource(VisPos::default());
+    commands.insert_resource(TouchState::default());
     commands.insert_resource(CamRig {
         target: Vec3::new(20.0, 8.0, 0.0),
         goal_target: Vec3::new(20.0, 8.0, 0.0),
@@ -495,6 +531,7 @@ pub fn setup_scene(
         demo_next: 1,
         decor_dirty: false,
         autoplay: false,
+        ticking: false,
     });
     ev.write(LoadLevel {
         world: 0,
@@ -1415,6 +1452,7 @@ fn tick_sim(
     settings: Res<Settings>,
     mut load: EventWriter<LoadLevel>,
 ) {
+    game.ticking = false;
     let dt = time.delta_secs().min(0.1);
     if game.demo && game.sim.finished {
         game.demo_wait += dt;
@@ -1429,9 +1467,10 @@ fn tick_sim(
         }
         return;
     }
-    if !game.running(&ui) {
+    if !game.running(&ui) || game.sim.finished {
         return;
     }
+    game.ticking = true;
     let speed = if game.fast { 3.0 } else { 1.0 };
     game.acc += dt * speed * TPS;
     let mut steps = 0;
@@ -1520,6 +1559,7 @@ fn handle_event(
             match kind {
                 Death::Hazard => {
                     play(Sfx::Splash);
+                    play(Sfx::Gulp);
                     burst(
                         commands,
                         kit,
@@ -1532,10 +1572,12 @@ fn handle_event(
                 }
                 Death::Splat => {
                     play(Sfx::Splat);
+                    play(Sfx::Boing);
                     burst(commands, kit, "coral", p, 6 * n, 3.5, 0.1);
                 }
                 Death::Fell => {}
                 Death::Burst => {
+                    play(Sfx::Whee);
                     burst(commands, kit, "coral", p, 4 * n, 5.0, 0.1);
                 }
             }
@@ -1673,6 +1715,8 @@ fn ambient_particles(
 
 fn spawn_walker(commands: &mut Commands, kit: &Kit, id: u32) -> Entity {
     let sp = || kit.sphere.clone();
+    let cap = || kit.capsule.clone();
+    let hair = kit.petal.clone();
     commands
         .spawn((
             LevelEntity,
@@ -1685,136 +1729,200 @@ fn spawn_walker(commands: &mut Commands, kit: &Kit, id: u32) -> Entity {
             Visibility::default(),
         ))
         .with_children(|p| {
-            // Upper body: tunic, head, face and a blossom tuft. Local origin sits at the hips.
+            // Hips sit at y=0.24. Upper body: shirt, head, hair, face and arms.
             p.spawn((
                 Part(PartKind::Body),
-                Transform::from_xyz(0.0, 0.34, 0.0),
+                Transform::from_xyz(0.0, 0.24, 0.0),
                 Visibility::default(),
             ))
             .with_children(|b| {
                 b.spawn((
-                    Mesh3d(kit.capsule.clone()),
+                    Mesh3d(cap()),
                     MeshMaterial3d(kit.body.clone()),
-                    Transform::from_xyz(0.0, 0.02, 0.0).with_scale(Vec3::new(0.15, 0.13, 0.13)),
+                    Transform::from_xyz(0.0, 0.09, 0.0).with_scale(Vec3::new(0.075, 0.045, 0.058)),
                 ));
                 b.spawn((
-                    Mesh3d(sp()),
-                    MeshMaterial3d(kit.belly.clone()),
-                    Transform::from_xyz(0.0, 0.11, 0.06).with_scale(Vec3::new(0.09, 0.03, 0.08)),
+                    Mesh3d(cap()),
+                    MeshMaterial3d(kit.legs.clone()),
+                    Transform::from_xyz(0.0, 0.01, 0.0).with_scale(Vec3::new(0.072, 0.012, 0.056)),
                 ));
                 b.spawn((
                     Mesh3d(sp()),
                     MeshMaterial3d(kit.skin.clone()),
-                    Transform::from_xyz(0.0, 0.3, 0.0).with_scale(Vec3::new(0.16, 0.155, 0.15)),
+                    Transform::from_xyz(0.0, 0.215, 0.0).with_scale(Vec3::splat(0.022)),
                 ));
+                b.spawn((
+                    Mesh3d(sp()),
+                    MeshMaterial3d(kit.skin.clone()),
+                    Transform::from_xyz(0.0, 0.285, 0.0).with_scale(Vec3::new(0.075, 0.08, 0.072)),
+                ));
+                // Brown hair: a cap plus a tall swept-up quiff.
+                b.spawn((
+                    Mesh3d(sp()),
+                    MeshMaterial3d(hair.clone()),
+                    Transform::from_xyz(0.0, 0.305, -0.014)
+                        .with_scale(Vec3::new(0.079, 0.062, 0.076)),
+                ));
+                for (y, z, tilt, sx, sy, sz) in [
+                    (0.37f32, 0.0f32, 0.35f32, 0.06f32, 0.075f32, 0.06f32),
+                    (0.425, 0.035, 0.7, 0.05, 0.07, 0.045),
+                    (0.46, 0.075, 1.1, 0.04, 0.055, 0.032),
+                    (0.465, 0.11, 1.7, 0.028, 0.04, 0.022),
+                ] {
+                    b.spawn((
+                        Mesh3d(sp()),
+                        MeshMaterial3d(hair.clone()),
+                        Transform::from_xyz(0.0, y, z)
+                            .with_rotation(Quat::from_rotation_x(tilt))
+                            .with_scale(Vec3::new(sx, sy, sz)),
+                    ));
+                }
+                for s in [-1.0f32, 1.0] {
+                    b.spawn((
+                        Mesh3d(sp()),
+                        MeshMaterial3d(hair.clone()),
+                        Transform::from_xyz(s * 0.068, 0.29, -0.01)
+                            .with_scale(Vec3::new(0.018, 0.04, 0.03)),
+                    ));
+                }
                 for s in [-1.0f32, 1.0] {
                     b.spawn((
                         Mesh3d(sp()),
                         MeshMaterial3d(kit.white.clone()),
-                        Transform::from_xyz(s * 0.06, 0.32, 0.12)
-                            .with_scale(Vec3::new(0.045, 0.055, 0.04)),
+                        Transform::from_xyz(s * 0.03, 0.29, 0.062)
+                            .with_scale(Vec3::new(0.02, 0.025, 0.015)),
                     ));
                     b.spawn((
                         Mesh3d(sp()),
                         MeshMaterial3d(kit.black.clone()),
-                        Transform::from_xyz(s * 0.058, 0.32, 0.155).with_scale(Vec3::splat(0.026)),
+                        Transform::from_xyz(s * 0.029, 0.288, 0.074).with_scale(Vec3::splat(0.011)),
                     ));
                 }
                 b.spawn((
                     Mesh3d(sp()),
-                    MeshMaterial3d(kit.feet.clone()),
-                    Transform::from_xyz(0.0, 0.255, 0.145)
-                        .with_scale(Vec3::new(0.035, 0.012, 0.01)),
-                ));
-                // Blossom tuft on the head.
-                for k in 0..5 {
-                    let a = k as f32 * TAU / 5.0;
-                    b.spawn((
-                        Mesh3d(sp()),
-                        MeshMaterial3d(kit.petal.clone()),
-                        Transform::from_xyz(a.cos() * 0.06, 0.47, a.sin() * 0.06)
-                            .with_rotation(Quat::from_rotation_y(-a) * Quat::from_rotation_z(0.5))
-                            .with_scale(Vec3::new(0.07, 0.03, 0.045)),
-                    ));
-                }
-                b.spawn((
-                    Mesh3d(sp()),
-                    MeshMaterial3d(kit.helmet.clone()),
-                    Transform::from_xyz(0.0, 0.49, 0.0).with_scale(Vec3::splat(0.035)),
+                    MeshMaterial3d(kit.skin.clone()),
+                    Transform::from_xyz(0.0, 0.27, 0.074)
+                        .with_scale(Vec3::new(0.012, 0.014, 0.012)),
                 ));
                 b.spawn((
                     Part(PartKind::Helmet),
                     Mesh3d(sp()),
                     MeshMaterial3d(kit.helmet.clone()),
-                    Transform::from_xyz(0.0, 0.36, 0.0).with_scale(Vec3::new(0.175, 0.12, 0.17)),
+                    Transform::from_xyz(0.0, 0.33, 0.0).with_scale(Vec3::new(0.09, 0.062, 0.09)),
                     Visibility::Hidden,
                 ));
                 b.spawn((
                     Part(PartKind::Band),
                     Mesh3d(kit.torus.clone()),
                     MeshMaterial3d(kit.band.clone()),
-                    Transform::from_xyz(0.0, -0.04, 0.0).with_scale(Vec3::new(0.16, 0.2, 0.15)),
+                    Transform::from_xyz(0.0, 0.05, 0.0).with_scale(Vec3::new(0.08, 0.1, 0.064)),
                     Visibility::Hidden,
                 ));
+                // Arms: shoulder pivot, upper arm, elbow pivot, forearm and hand.
+                for (arm, fore, s) in [
+                    (PartKind::ArmL, PartKind::ForeL, -1.0f32),
+                    (PartKind::ArmR, PartKind::ForeR, 1.0),
+                ] {
+                    b.spawn((
+                        Part(arm),
+                        Transform::from_xyz(s * 0.088, 0.17, 0.0),
+                        Visibility::default(),
+                    ))
+                    .with_children(|a| {
+                        a.spawn((
+                            Mesh3d(cap()),
+                            MeshMaterial3d(kit.body.clone()),
+                            Transform::from_xyz(0.0, -0.035, 0.0)
+                                .with_scale(Vec3::new(0.022, 0.022, 0.022)),
+                        ));
+                        a.spawn((
+                            Part(fore),
+                            Transform::from_xyz(0.0, -0.07, 0.0),
+                            Visibility::default(),
+                        ))
+                        .with_children(|f| {
+                            f.spawn((
+                                Mesh3d(cap()),
+                                MeshMaterial3d(kit.skin.clone()),
+                                Transform::from_xyz(0.0, -0.03, 0.0)
+                                    .with_scale(Vec3::new(0.018, 0.02, 0.018)),
+                            ));
+                            f.spawn((
+                                Mesh3d(sp()),
+                                MeshMaterial3d(kit.skin.clone()),
+                                Transform::from_xyz(0.0, -0.07, 0.0).with_scale(Vec3::splat(0.024)),
+                            ));
+                        });
+                    });
+                }
             });
-            // Legs with little boots.
-            for (k, s) in [(PartKind::FootL, -1.0f32), (PartKind::FootR, 1.0)] {
+            // Legs: hip pivot, thigh, knee pivot, shin and boot.
+            for (leg, shin, s) in [
+                (PartKind::LegL, PartKind::ShinL, -1.0f32),
+                (PartKind::LegR, PartKind::ShinR, 1.0),
+            ] {
                 p.spawn((
-                    Part(k),
-                    Transform::from_xyz(s * 0.07, 0.26, 0.0),
+                    Part(leg),
+                    Transform::from_xyz(s * 0.04, 0.24, 0.0),
                     Visibility::default(),
                 ))
                 .with_children(|l| {
                     l.spawn((
-                        Mesh3d(kit.capsule.clone()),
+                        Mesh3d(cap()),
                         MeshMaterial3d(kit.legs.clone()),
-                        Transform::from_xyz(0.0, -0.11, 0.0).with_scale(Vec3::new(0.05, 0.1, 0.05)),
+                        Transform::from_xyz(0.0, -0.06, 0.0)
+                            .with_scale(Vec3::new(0.03, 0.035, 0.03)),
                     ));
                     l.spawn((
-                        Mesh3d(sp()),
-                        MeshMaterial3d(kit.feet.clone()),
-                        Transform::from_xyz(0.0, -0.225, 0.03)
-                            .with_scale(Vec3::new(0.06, 0.04, 0.085)),
-                    ));
+                        Part(shin),
+                        Transform::from_xyz(0.0, -0.12, 0.0),
+                        Visibility::default(),
+                    ))
+                    .with_children(|k| {
+                        k.spawn((
+                            Mesh3d(cap()),
+                            MeshMaterial3d(kit.legs.clone()),
+                            Transform::from_xyz(0.0, -0.05, 0.0)
+                                .with_scale(Vec3::new(0.026, 0.03, 0.026)),
+                        ));
+                        k.spawn((
+                            Mesh3d(sp()),
+                            MeshMaterial3d(kit.feet.clone()),
+                            Transform::from_xyz(0.0, -0.108, 0.022)
+                                .with_scale(Vec3::new(0.032, 0.02, 0.055)),
+                        ));
+                    });
                 });
-            }
-            for (k, s) in [(PartKind::HandL, -1.0f32), (PartKind::HandR, 1.0)] {
-                p.spawn((
-                    Part(k),
-                    Mesh3d(sp()),
-                    MeshMaterial3d(kit.skin.clone()),
-                    Transform::from_xyz(s * 0.2, 0.3, 0.02).with_scale(Vec3::splat(0.05)),
-                ));
             }
             p.spawn((
                 Part(PartKind::Parasol),
-                Transform::from_xyz(0.0, 0.72, -0.05),
+                Transform::from_xyz(0.0, 0.62, 0.0),
                 Visibility::Hidden,
             ))
             .with_children(|q| {
                 q.spawn((
                     Mesh3d(kit.cyl.clone()),
                     MeshMaterial3d(kit.feet.clone()),
-                    Transform::from_xyz(0.0, 0.18, 0.0).with_scale(Vec3::new(0.015, 0.4, 0.015)),
+                    Transform::from_xyz(0.0, 0.1, 0.0).with_scale(Vec3::new(0.012, 0.3, 0.012)),
                 ));
                 q.spawn((
                     Mesh3d(kit.cone.clone()),
                     MeshMaterial3d(kit.leaf.clone()),
-                    Transform::from_xyz(0.0, 0.42, 0.0).with_scale(Vec3::new(0.5, 0.2, 0.5)),
+                    Transform::from_xyz(0.0, 0.28, 0.0).with_scale(Vec3::new(0.4, 0.16, 0.4)),
                 ));
             });
             p.spawn((
                 Part(PartKind::Carry),
                 Mesh3d(kit.cube.clone()),
                 MeshMaterial3d(kit.helmet.clone()),
-                Transform::from_xyz(0.0, 0.32, 0.22).with_scale(Vec3::splat(0.14)),
+                Transform::from_xyz(0.0, 0.33, 0.14).with_scale(Vec3::splat(0.1)),
                 Visibility::Hidden,
             ));
             p.spawn((
                 Part(PartKind::Bomb),
                 Mesh3d(sp()),
                 MeshMaterial3d(kit.bomb.clone()),
-                Transform::from_xyz(0.0, 1.12, 0.0).with_scale(Vec3::splat(0.1)),
+                Transform::from_xyz(0.0, 0.92, 0.0).with_scale(Vec3::splat(0.07)),
                 Visibility::Hidden,
                 NotShadowCaster,
             ));
@@ -1822,12 +1930,15 @@ fn spawn_walker(commands: &mut Commands, kit: &Kit, id: u32) -> Entity {
         .id()
 }
 
-#[allow(clippy::type_complexity)]
+const WALKER_SCALE: f32 = 1.7;
+
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn sync_walkers(
     mut commands: Commands,
     game: Res<Game>,
     kit: Res<Kit>,
     mut vis: ResMut<VisMap>,
+    mut vpos: ResMut<VisPos>,
     time: Res<Time>,
     mut roots: Query<(&mut WalkerVis, &mut Transform, &Children), Without<Part>>,
     mut parts: Query<(&Part, &mut Transform, &mut Visibility), Without<WalkerVis>>,
@@ -1841,6 +1952,16 @@ fn sync_walkers(
     let alpha = game.acc.clamp(0.0, 1.0);
     let t = time.elapsed_secs();
     let dt = time.delta_secs();
+    let speed = if game.running_any() {
+        if game.fast {
+            3.0
+        } else {
+            1.0
+        }
+    } else {
+        0.0
+    };
+    vpos.0.clear();
     for w in &sim.walkers {
         let present = vis.0.get(&w.id).copied();
         if w.active() && present.is_none() {
@@ -1848,11 +1969,24 @@ fn sync_walkers(
             vis.0.insert(w.id, e);
         } else if !w.active() {
             if let Some(e) = present {
-                commands.entity(e).despawn();
                 vis.0.remove(&w.id);
+                match w.death {
+                    // Failed rescues get a cartoon send-off before they vanish.
+                    Some(kind) => {
+                        let side = if w.id % 2 == 0 { 1.0 } else { -1.0 };
+                        commands.entity(e).insert(Doomed {
+                            kind,
+                            t: 0.0,
+                            vel: Vec3::new(side * 1.6, 7.5, 5.0),
+                            base: Vec3::ZERO,
+                        });
+                    }
+                    None => commands.entity(e).despawn(),
+                }
             }
         }
     }
+    let k = 1.0 - (-dt * 16.0).exp();
     for (mut wv, mut tf, kids) in roots.iter_mut() {
         let Some(w) = sim.walkers.get(wv.id as usize) else {
             continue;
@@ -1861,42 +1995,48 @@ fn sync_walkers(
             continue;
         }
         let p = w.progress(alpha);
-        let smooth = p * p * (3.0 - 2.0 * p);
         let a = Vec3::new(w.from.0 as f32 + 0.5, w.from.1 as f32, 0.0);
         let b = Vec3::new(w.x as f32 + 0.5, w.y as f32, 0.0);
-        let mut pos = match w.state {
-            State::Falling => a.lerp(b, p),
-            _ => a.lerp(b, smooth),
-        };
         let moving = a != b;
+        let walking_motion = matches!(
+            w.state,
+            State::Walking
+                | State::Bridge
+                | State::Tunnel
+                | State::Stairs
+                | State::Falling
+                | State::Climbing
+        );
+        let mut pos = if walking_motion {
+            a.lerp(b, p)
+        } else {
+            a.lerp(b, p * p * (3.0 - 2.0 * p))
+        };
         if moving && b.y > a.y && w.state == State::Walking {
-            pos.y += (p * PI).sin() * 0.15;
+            pos.y += (p * PI).sin() * 0.12;
         }
         let dir = w.dir as f32;
         let mut target_yaw = dir * FRAC_PI_2;
         let mut scale = Vec3::ONE;
         match w.state {
-            State::Climbing => {
-                pos.x += dir * 0.22;
-            }
+            State::Climbing => pos.x += dir * 0.3,
             State::Blocking => target_yaw = 0.0,
             State::Exiting => {
                 target_yaw = (t * 8.0) % TAU;
                 scale = Vec3::splat((1.0 - p).max(0.05));
                 pos.y += p * 0.8;
             }
-            State::Drill => {
-                pos.x += (t * 40.0).sin() * 0.02;
-                target_yaw = 0.0;
+            State::Drill => target_yaw = 0.0,
+            State::Falling if w.fall > MAX_SAFE_FALL && !w.glider => {
+                // Doomed fall: spin and flail all the way down.
+                target_yaw = t * 13.0 + wv.id as f32;
+                wv.yaw = target_yaw;
             }
             _ => {}
         }
         if w.period == 4 && w.state == State::Walking && !moving {
-            let s = (p * PI).sin() * 0.18;
+            let s = (p * PI).sin() * 0.12;
             scale = Vec3::new(1.0 + s, 1.0 - s, 1.0 + s);
-        }
-        if w.state == State::Falling && w.fall > 1 && !w.glider {
-            scale = Vec3::new(0.92, 1.1, 0.92);
         }
         let mut dy = target_yaw - wv.yaw;
         if w.state != State::Exiting {
@@ -1906,32 +2046,187 @@ fn sync_walkers(
             while dy < -PI {
                 dy += TAU;
             }
-            wv.yaw += dy * (1.0 - (-dt * 14.0).exp());
+            wv.yaw += dy * (1.0 - (-dt * 12.0).exp());
         } else {
             wv.yaw = target_yaw;
         }
-        let walking = matches!(
-            w.state,
-            State::Walking | State::Bridge | State::Stairs | State::Tunnel
-        ) && moving;
-        if walking {
-            wv.phase += dt * 11.0;
+        let horizontal = moving && a.y == b.y || (moving && w.state == State::Walking);
+        let striding = horizontal
+            && matches!(
+                w.state,
+                State::Walking | State::Bridge | State::Stairs | State::Tunnel
+            );
+        if striding {
+            // Phase follows the distance walked, so feet never slide.
+            let cells_per_sec = TPS / w.period.max(1) as f32;
+            wv.phase += dt * speed * cells_per_sec * 5.4;
         }
         tf.translation = pos;
         tf.rotation = Quat::from_rotation_y(wv.yaw);
-        tf.scale = scale * 1.45;
+        tf.scale = scale * WALKER_SCALE;
+        vpos.0.insert(wv.id as usize, pos);
 
-        let bob = if walking {
-            wv.phase.sin().abs() * 0.05
-        } else {
-            (t * 2.0 + wv.id as f32).sin() * 0.008
-        };
-        let swing = if walking { wv.phase.sin() * 0.09 } else { 0.0 };
+        let ph = wv.phase;
         let gliding = w.glider && w.state == State::Falling && w.fall > 1;
+        let falling = w.state == State::Falling && w.fall > 1 && !w.glider;
         let working = matches!(
             w.state,
             State::Stairs | State::Bridge | State::Tunnel | State::Drill
         );
+        let rx = Quat::from_rotation_x;
+        let rz = Quat::from_rotation_z;
+        // Target joint angles for this frame.
+        let (hip_l, hip_r, knee_l, knee_r, sh_l, sh_r, el_l, el_r, lean, bob) = if striding {
+            let s = ph.sin();
+            let kl = (ph + 1.2).sin().max(0.0);
+            let kr = (ph + 1.2 + PI).sin().max(0.0);
+            let arm = if matches!(w.state, State::Stairs | State::Bridge) {
+                0.0
+            } else {
+                0.5
+            };
+            (
+                rx(-s * 0.6),
+                rx(s * 0.6),
+                rx(kl * 1.0),
+                rx(kr * 1.0),
+                rx(s * arm),
+                rx(-s * arm),
+                rx(-0.35),
+                rx(-0.35),
+                0.1,
+                (2.0 * ph).cos().abs() * 0.012,
+            )
+        } else {
+            match w.state {
+                State::Falling if gliding => {
+                    let sw = (t * 3.0 + wv.id as f32).sin() * 0.25;
+                    (
+                        rx(sw),
+                        rx(-sw),
+                        rx(0.3),
+                        rx(0.3),
+                        rx(-2.9) * rz(0.15),
+                        rx(-2.9) * rz(-0.15),
+                        rx(0.0),
+                        rx(0.0),
+                        0.0,
+                        0.0,
+                    )
+                }
+                State::Falling if falling => {
+                    let f = (t * 18.0 + wv.id as f32).sin();
+                    (
+                        rx(f * 0.4),
+                        rx(-f * 0.4),
+                        rx(0.5),
+                        rx(0.5),
+                        rz(-2.6 - f * 0.3),
+                        rz(2.6 + f * 0.3),
+                        rx(-0.2),
+                        rx(-0.2),
+                        0.0,
+                        0.0,
+                    )
+                }
+                State::Blocking => (
+                    rz(-0.12),
+                    rz(0.12),
+                    rx(0.0),
+                    rx(0.0),
+                    rz(-1.45),
+                    rz(1.45),
+                    rx(0.0),
+                    rx(0.0),
+                    0.0,
+                    0.0,
+                ),
+                State::Climbing => {
+                    let c = (t * 10.0).sin();
+                    (
+                        rx(-0.9 + c * 0.35),
+                        rx(-0.9 - c * 0.35),
+                        rx(1.2),
+                        rx(1.2),
+                        rx(-2.7 + c * 0.4),
+                        rx(-2.7 - c * 0.4),
+                        rx(-0.3),
+                        rx(-0.3),
+                        -0.2,
+                        0.0,
+                    )
+                }
+                State::Tunnel => {
+                    let c = (t * 14.0).sin();
+                    (
+                        rx(-0.2),
+                        rx(0.3),
+                        rx(0.3),
+                        rx(0.2),
+                        rx(-1.5 + c * 0.6),
+                        rx(-1.5 - c * 0.6),
+                        rx(-0.2),
+                        rx(-0.2),
+                        0.2,
+                        0.0,
+                    )
+                }
+                State::Drill => {
+                    let c = (t * 16.0).sin();
+                    (
+                        rx(-0.6),
+                        rx(-0.6),
+                        rx(1.1),
+                        rx(1.1),
+                        rx(-0.9 + c * 0.35),
+                        rx(-0.9 + c * 0.35),
+                        rx(-0.6),
+                        rx(-0.6),
+                        0.35,
+                        c.abs() * 0.01,
+                    )
+                }
+                State::Stairs | State::Bridge => (
+                    rx(0.0),
+                    rx(0.0),
+                    rx(0.0),
+                    rx(0.0),
+                    rx(-1.0),
+                    rx(-1.0),
+                    rx(-0.5),
+                    rx(-0.5),
+                    0.15,
+                    0.0,
+                ),
+                State::Exiting => (
+                    rx(0.0),
+                    rx(0.0),
+                    rx(0.0),
+                    rx(0.0),
+                    rz(-2.7),
+                    rz(2.7),
+                    rx(0.0),
+                    rx(0.0),
+                    0.0,
+                    0.0,
+                ),
+                _ => {
+                    let br = (t * 2.0 + wv.id as f32).sin();
+                    (
+                        rx(0.0),
+                        rx(0.0),
+                        rx(0.0),
+                        rx(0.0),
+                        rz(-0.08 - br * 0.02),
+                        rz(0.08 + br * 0.02),
+                        rx(-0.15),
+                        rx(-0.15),
+                        0.0,
+                        br * 0.004,
+                    )
+                }
+            }
+        };
         let mut stack: Vec<Entity> = kids.iter().collect();
         while let Some(c) = stack.pop() {
             if let Ok(ch) = children.get(c) {
@@ -1940,34 +2235,20 @@ fn sync_walkers(
             let Ok((part, mut pt, mut pv)) = parts.get_mut(c) else {
                 continue;
             };
+            let mut joint = |q: Quat| pt.rotation = pt.rotation.slerp(q, k);
             match part.0 {
                 PartKind::Body => {
-                    pt.translation.y = 0.34 + bob;
-                    pt.rotation = Quat::from_rotation_x(if w.state == State::Climbing {
-                        -0.35
-                    } else {
-                        swing * 0.3
-                    });
+                    joint(rx(lean));
+                    pt.translation.y = 0.24 + bob;
                 }
-                PartKind::FootL => pt.rotation = Quat::from_rotation_x(-swing * 4.0),
-                PartKind::FootR => pt.rotation = Quat::from_rotation_x(swing * 4.0),
-                PartKind::HandL | PartKind::HandR => {
-                    let s = if part.0 == PartKind::HandL { -1.0 } else { 1.0 };
-                    pt.translation = match w.state {
-                        State::Blocking => Vec3::new(s * 0.34, 0.47, 0.02),
-                        State::Falling if !gliding => Vec3::new(s * 0.2, 0.74, 0.0),
-                        State::Climbing => {
-                            Vec3::new(s * 0.12, 0.55 + (t * 12.0 + s).sin() * 0.08, 0.2)
-                        }
-                        State::Tunnel => Vec3::new(
-                            s * 0.16,
-                            0.34,
-                            0.3 + (t * 14.0 + s * 1.5).sin().max(0.0) * 0.15,
-                        ),
-                        State::Stairs | State::Bridge => Vec3::new(s * 0.1, 0.32, 0.2),
-                        _ => Vec3::new(s * 0.2, 0.3 + bob, 0.02 - swing * s * 1.5),
-                    };
-                }
+                PartKind::LegL => joint(hip_l),
+                PartKind::LegR => joint(hip_r),
+                PartKind::ShinL => joint(knee_l),
+                PartKind::ShinR => joint(knee_r),
+                PartKind::ArmL => joint(sh_l),
+                PartKind::ArmR => joint(sh_r),
+                PartKind::ForeL => joint(el_l),
+                PartKind::ForeR => joint(el_r),
                 PartKind::Parasol => {
                     *pv = if w.glider {
                         Visibility::Inherited
@@ -1977,12 +2258,12 @@ fn sync_walkers(
                     pt.scale = if gliding {
                         Vec3::ONE
                     } else {
-                        Vec3::new(0.35, 0.9, 0.35)
+                        Vec3::new(0.3, 0.8, 0.3)
                     };
                     pt.translation = if gliding {
-                        Vec3::new(0.0, 0.72, 0.0)
+                        Vec3::new(0.0, 0.6, 0.0)
                     } else {
-                        Vec3::new(0.0, 0.25, -0.3)
+                        Vec3::new(0.0, 0.3, -0.09)
                     };
                 }
                 PartKind::Helmet => {
@@ -2010,8 +2291,8 @@ fn sync_walkers(
                     if let Some(left) = w.burst {
                         *pv = Visibility::Inherited;
                         let urgency = 1.0 - left as f32 / BURST_TICKS as f32;
-                        let pulse = (t * (6.0 + urgency * 20.0)).sin() * 0.03;
-                        pt.scale = Vec3::splat(0.09 + urgency * 0.06 + pulse);
+                        let pulse = (t * (6.0 + urgency * 20.0)).sin() * 0.02;
+                        pt.scale = Vec3::splat(0.06 + urgency * 0.04 + pulse);
                     } else {
                         *pv = Visibility::Hidden;
                     }
@@ -2020,17 +2301,136 @@ fn sync_walkers(
         }
     }
     if let Ok((mut rt, mut rv)) = ring.single_mut() {
-        if let Some(i) = game.hovered.filter(|_| !game.demo) {
-            if let Some(e) = sim.walkers.get(i).and_then(|w| vis.0.get(&w.id)) {
-                if let Ok((_, wt, _)) = roots.get(*e) {
-                    rt.translation = wt.translation + Vec3::Y * 0.03;
-                    rt.rotation = Quat::from_rotation_y(t * 2.0);
-                    *rv = Visibility::Visible;
-                    return;
+        if let Some(pos) = game
+            .hovered
+            .filter(|_| !game.demo)
+            .and_then(|i| vpos.0.get(&i))
+        {
+            rt.translation = *pos + Vec3::Y * 0.03;
+            rt.rotation = Quat::from_rotation_y(t * 2.0);
+            *rv = Visibility::Visible;
+        } else {
+            *rv = Visibility::Hidden;
+        }
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn animate_doomed(
+    mut commands: Commands,
+    time: Res<Time>,
+    game: Res<Game>,
+    mut q: Query<(Entity, &mut Doomed, &mut Transform, &Children), Without<Part>>,
+    mut parts: Query<(&Part, &mut Transform), Without<Doomed>>,
+    children: Query<&Children>,
+) {
+    let dt = time.delta_secs().min(0.05) * if game.fast { 1.5 } else { 1.0 };
+    let lava = game.world == 2;
+    for (e, mut d, mut tf, kids) in q.iter_mut() {
+        if d.t == 0.0 {
+            d.base = tf.translation;
+        }
+        d.t += dt;
+        let t = d.t;
+        let s = WALKER_SCALE;
+        let base = d.base;
+        let arms: (Quat, Quat);
+        let mut legs = (Quat::IDENTITY, Quat::IDENTITY);
+        let flail = |f: f32, amp: f32| {
+            (
+                Quat::from_rotation_z(-2.5 + (t * f).sin() * amp),
+                Quat::from_rotation_z(2.5 - (t * f + 1.3).sin() * amp),
+            )
+        };
+        let kick = |f: f32| {
+            (
+                Quat::from_rotation_x((t * f).sin() * 0.9),
+                Quat::from_rotation_x(-(t * f).sin() * 0.9),
+            )
+        };
+        let end = match d.kind {
+            Death::Splat => {
+                // Pancake, wobble, then peel off and flutter away like paper.
+                if t < 0.9 {
+                    let k = (t / 0.08).min(1.0);
+                    let w = (t * 28.0).sin() * (-2.5 * t).exp();
+                    tf.scale = Vec3::new(
+                        1.0 + k * (0.9 + 0.25 * w),
+                        1.0 - k * (0.85 - 0.06 * w),
+                        1.0 + k * (0.9 + 0.25 * w),
+                    ) * s;
+                    tf.translation = base;
+                    arms = (Quat::from_rotation_z(-1.5), Quat::from_rotation_z(1.5));
+                    legs = (Quat::from_rotation_z(-0.7), Quat::from_rotation_z(0.7));
+                } else {
+                    let u = t - 0.9;
+                    tf.translation = base + Vec3::new((u * 5.0).sin() * 0.35, u * 1.3, 0.3);
+                    tf.rotation =
+                        Quat::from_rotation_x(-1.3) * Quat::from_rotation_z((u * 7.0).sin() * 0.6);
+                    tf.scale = Vec3::new(1.9, 0.15, 1.9) * s * (1.0 - u / 1.0).max(0.0);
+                    arms = (Quat::from_rotation_z(-1.5), Quat::from_rotation_z(1.5));
                 }
+                1.9
+            }
+            Death::Hazard => {
+                // Shocked hop, frantic flailing, then a slow sink with one last wave.
+                let hop = if lava {
+                    (t * 14.0).sin().abs() * 0.35 * (1.0 - t / 0.8).max(0.0)
+                } else {
+                    (t / 0.3 * PI).sin().max(0.0) * 0.45 * (t < 0.3) as u8 as f32
+                };
+                let sink = (t - 0.4).max(0.0) * 0.75;
+                tf.translation = base + Vec3::new((t * 9.0).sin() * 0.05, hop - sink, 0.0);
+                tf.rotation =
+                    Quat::from_rotation_y(if lava { t * 9.0 } else { (t * 6.0).sin() * 0.5 });
+                arms = flail(26.0, 0.7);
+                legs = kick(30.0);
+                tf.scale = Vec3::splat(s);
+                1.9
+            }
+            Death::Fell => {
+                // Cartwheel off into the void.
+                d.vel.y -= 14.0 * dt;
+                let v = d.vel.y;
+                tf.translation += Vec3::new(0.0, v * dt, 0.0);
+                tf.rotation = Quat::from_rotation_z(t * 12.0);
+                arms = flail(30.0, 0.8);
+                legs = kick(25.0);
+                1.4
+            }
+            Death::Burst => {
+                // Launched skyward and toward the camera, spinning like a firework.
+                let g = 9.0;
+                d.vel.y -= g * dt;
+                let v = d.vel;
+                tf.translation += v * dt;
+                tf.rotation = Quat::from_euler(EulerRot::XYZ, t * 9.0, t * 4.0, t * 13.0);
+                tf.scale = Vec3::splat(s * (1.0 + t * 0.6));
+                arms = flail(32.0, 0.9);
+                legs = kick(28.0);
+                1.8
+            }
+        };
+        if t > end {
+            commands.entity(e).despawn();
+            continue;
+        }
+        let mut stack: Vec<Entity> = kids.iter().collect();
+        while let Some(c) = stack.pop() {
+            if let Ok(ch) = children.get(c) {
+                stack.extend(ch.iter());
+            }
+            let Ok((part, mut pt)) = parts.get_mut(c) else {
+                continue;
+            };
+            match part.0 {
+                PartKind::ArmL => pt.rotation = arms.0,
+                PartKind::ArmR => pt.rotation = arms.1,
+                PartKind::LegL => pt.rotation = legs.0,
+                PartKind::LegR => pt.rotation = legs.1,
+                _ => {}
             }
         }
-        *rv = Visibility::Hidden;
     }
 }
 
@@ -2069,8 +2469,12 @@ fn camera_input(
     time: Res<Time>,
     game: Res<Game>,
     ui: Res<UiState>,
+    touches: Res<Touches>,
+    mut touch: ResMut<TouchState>,
+    ui_hits: Query<&Interaction>,
 ) {
     let dt = time.delta_secs();
+    let now = time.elapsed_secs();
     let in_play = ui.screen == Screen::Play && ui.overlay == Overlay::None;
     if !in_play {
         motion.clear();
@@ -2114,6 +2518,45 @@ fn camera_input(
     } else {
         motion.clear();
     }
+    // Touch: one finger drags the view, two fingers pinch to zoom, a short tap assigns a skill.
+    let active: Vec<Vec2> = touches.iter().map(|t| t.position()).collect();
+    for t in touches.iter_just_pressed() {
+        if active.len() == 1 {
+            touch.start = t.position();
+            touch.last = t.position();
+            touch.start_time = now;
+            touch.moved = false;
+            touch.on_ui = ui_hits.iter().any(|i| *i != Interaction::None);
+        }
+    }
+    if active.len() == 1 {
+        let p = active[0];
+        let delta = p - touch.last;
+        touch.last = p;
+        if p.distance(touch.start) > 14.0 {
+            touch.moved = true;
+        }
+        if touch.moved && !touch.on_ui {
+            d.x -= delta.x * rig.dist * 0.0016;
+            d.y += delta.y * rig.dist * 0.0016;
+        }
+        touch.pinch = None;
+    } else if active.len() == 2 {
+        let span = active[0].distance(active[1]).max(1.0);
+        if let Some(prev) = touch.pinch {
+            rig.goal_dist = (rig.goal_dist * prev / span).clamp(8.0, 140.0);
+        }
+        touch.pinch = Some(span);
+        touch.moved = true;
+        touch.last = (active[0] + active[1]) * 0.5;
+    } else {
+        touch.pinch = None;
+    }
+    for t in touches.iter_just_released() {
+        if !touch.moved && !touch.on_ui && now - touch.start_time < 0.5 {
+            touch.tap = Some(t.position());
+        }
+    }
     for w in wheel.read() {
         let s = if w.unit == bevy::input::mouse::MouseScrollUnit::Line {
             w.y
@@ -2144,7 +2587,20 @@ fn camera_apply(
     mut rig: ResMut<CamRig>,
     time: Res<Time>,
     mut cam: Query<&mut Transform, With<MainCam>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut aspect_k: Local<f32>,
 ) {
+    // Narrow or square screens (portrait phones, unfolded foldables) pull the camera back so
+    // about as much of the level stays in view; this re-fits instantly on fold or rotate.
+    let aspect = windows
+        .single()
+        .map(|w| w.width() / w.height().max(1.0))
+        .unwrap_or(16.0 / 9.0);
+    let target_k = (1.6 / aspect).max(1.0).powf(0.75);
+    if *aspect_k == 0.0 || (*aspect_k - target_k).abs() > 0.3 {
+        *aspect_k = target_k;
+    }
+    *aspect_k += (target_k - *aspect_k) * (1.0 - (-time.delta_secs() * 8.0).exp());
     let k = 1.0 - (-time.delta_secs() * 6.0).exp();
     let gt = rig.goal_target;
     let gd = rig.goal_dist;
@@ -2154,12 +2610,18 @@ fn camera_apply(
     rig.yaw += (gy - rig.yaw) * k;
     if let Ok(mut tf) = cam.single_mut() {
         let rot = Quat::from_euler(EulerRot::YXZ, rig.yaw, rig.pitch, 0.0);
-        tf.translation = rig.target + rot * Vec3::new(0.0, 0.0, rig.dist);
+        tf.translation = rig.target + rot * Vec3::new(0.0, 0.0, rig.dist * *aspect_k);
         tf.look_at(rig.target, Vec3::Y);
     }
 }
 
 // ---------- input ----------
+
+fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f32 {
+    let ab = b - a;
+    let t = ((p - a).dot(ab) / ab.length_squared().max(1e-4)).clamp(0.0, 1.0);
+    p.distance(a + ab * t)
+}
 
 #[allow(clippy::too_many_arguments)]
 fn pick_and_assign(
@@ -2169,18 +2631,21 @@ fn pick_and_assign(
     cam: Query<(&Camera, &GlobalTransform), With<MainCam>>,
     view: Res<RenderView>,
     mouse: Res<ButtonInput<MouseButton>>,
+    mut touch: ResMut<TouchState>,
     ui_hits: Query<&Interaction>,
+    vpos: Res<VisPos>,
     mut sfx: EventWriter<PlaySfx>,
 ) {
     game.hovered = None;
+    let tap = touch.tap.take();
     if game.demo || ui.screen != Screen::Play || ui.overlay != Overlay::None {
         return;
     }
     let Ok(window) = windows.single() else { return };
-    let Some(cursor) = window.cursor_position() else {
+    let Some(cursor) = tap.or(window.cursor_position()) else {
         return;
     };
-    if ui_hits.iter().any(|i| *i != Interaction::None) {
+    if tap.is_none() && ui_hits.iter().any(|i| *i != Interaction::None) {
         return;
     }
     let Ok((camera, cam_tf)) = cam.single() else {
@@ -2191,18 +2656,23 @@ fn pick_and_assign(
         window.height() / view.size.y as f32,
     );
     let sel = game.selected;
+    let min_radius = if tap.is_some() { 30.0 } else { 12.0 };
     let mut best: Option<(usize, f32, bool)> = None;
     for (i, w) in game.sim.walkers.iter().enumerate() {
         if !w.active() || w.state == State::Exiting {
             continue;
         }
-        let p = Vec3::new(w.x as f32 + 0.5, w.y as f32 + 0.4, 0.0);
-        let Ok(vp) = camera.world_to_viewport(cam_tf, p) else {
+        let Some(pos) = vpos.0.get(&i) else { continue };
+        let (Ok(f), Ok(h)) = (
+            camera.world_to_viewport(cam_tf, *pos + Vec3::Y * 0.08),
+            camera.world_to_viewport(cam_tf, *pos + Vec3::Y * (0.66 * WALKER_SCALE)),
+        ) else {
             continue;
         };
-        let sp = vp * scale;
-        let d = sp.distance(cursor);
-        if d > 34.0 {
+        let (f, h) = (f * scale, h * scale);
+        let d = seg_dist(cursor, f, h);
+        let radius = (f.distance(h) * 0.38).max(min_radius);
+        if d > radius {
             continue;
         }
         let ok = game.sim.can_assign(i, sel);
@@ -2216,12 +2686,8 @@ fn pick_and_assign(
     }
     let Some((i, _, _)) = best else { return };
     game.hovered = Some(i);
-    if mouse.just_pressed(MouseButton::Left) {
-        if game.sim.assign(i, sel) {
-            // sound comes from the Assigned event
-        } else {
-            sfx.write(PlaySfx(Sfx::Denied));
-        }
+    if (mouse.just_pressed(MouseButton::Left) || tap.is_some()) && !game.sim.assign(i, sel) {
+        sfx.write(PlaySfx(Sfx::Denied));
     }
 }
 
@@ -2342,7 +2808,7 @@ fn apply_graphics(
     let mut ec = commands.entity(e);
     ec.insert(match settings.msaa {
         0 => Msaa::Off,
-        1 => Msaa::Sample2,
+        1 if !cfg!(target_arch = "wasm32") => Msaa::Sample2,
         _ => Msaa::Sample4,
     });
     if settings.bloom {

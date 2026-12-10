@@ -1,6 +1,6 @@
 //! Developer hooks, driven by environment variables (used for automated screenshots):
-//! BLOOMTREK_AUTOPLAY=2-5  starts level 2-5 and plays its built-in solution.
-//! BLOOMTREK_SHOT=a.png@4,b.png@9  saves screenshots at those times (seconds), then quits.
+//! ZEMMINGS_AUTOPLAY=2-5  starts level 2-5 and plays its built-in solution.
+//! ZEMMINGS_SHOT=a.png@4,b.png@9  saves screenshots at those times (seconds), then quits.
 
 use crate::game::{Game, LoadLevel};
 use crate::ui::{Overlay, Screen, UiState};
@@ -14,7 +14,7 @@ struct Shots(Vec<(String, f32)>);
 
 impl Plugin for DevPlugin {
     fn build(&self, app: &mut App) {
-        let shots = std::env::var("BLOOMTREK_SHOT")
+        let shots = std::env::var("ZEMMINGS_SHOT")
             .ok()
             .map(|v| {
                 v.split(',')
@@ -32,7 +32,7 @@ impl Plugin for DevPlugin {
 }
 
 fn autoplay(mut game: ResMut<Game>, mut ui: ResMut<UiState>, mut load: EventWriter<LoadLevel>) {
-    let Ok(v) = std::env::var("BLOOMTREK_AUTOPLAY") else {
+    let Ok(v) = std::env::var("ZEMMINGS_AUTOPLAY") else {
         return;
     };
     let Some((w, i)) = v.split_once('-') else {
@@ -41,7 +41,7 @@ fn autoplay(mut game: ResMut<Game>, mut ui: ResMut<UiState>, mut load: EventWrit
     let (Ok(w), Ok(i)) = (w.parse::<usize>(), i.parse::<usize>()) else {
         return;
     };
-    game.autoplay = true;
+    game.autoplay = std::env::var("ZEMMINGS_NOSOLVE").is_err();
     ui.screen = Screen::Play;
     ui.overlay = Overlay::None;
     ui.dirty = true;

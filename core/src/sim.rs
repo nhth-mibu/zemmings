@@ -603,6 +603,15 @@ impl Sim {
         }
         self.skills[skill.index()] -= 1;
         let w = &mut self.walkers[i];
+        // Start ground work promptly: finish the current step faster instead of waiting it out.
+        let ground = matches!(
+            skill,
+            Skill::Block | Skill::Stairs | Skill::Bridge | Skill::Tunnel | Skill::Drill
+        );
+        if ground && w.state == State::Walking && w.wait > 2 {
+            w.period = (3 * w.period / (w.wait + 1)).max(3);
+            w.wait = 2;
+        }
         match skill {
             Skill::Climb => w.climber = true,
             Skill::Glide => w.glider = true,
