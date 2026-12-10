@@ -189,6 +189,10 @@ pub struct Kit {
     bomb: Handle<StandardMaterial>,
     band: Handle<StandardMaterial>,
     ring: Handle<StandardMaterial>,
+    capsule: Handle<Mesh>,
+    skin: Handle<StandardMaterial>,
+    legs: Handle<StandardMaterial>,
+    petal: Handle<StandardMaterial>,
     particle: HashMap<&'static str, Handle<StandardMaterial>>,
 }
 
@@ -430,6 +434,22 @@ pub fn setup_scene(
             base_color: Color::WHITE,
             emissive: LinearRgba::rgb(2.0, 2.0, 2.0),
             unlit: true,
+            ..default()
+        }),
+        capsule: meshes.add(Capsule3d::new(1.0, 1.0)),
+        skin: mats.add(StandardMaterial {
+            base_color: hex("ffd6b8"),
+            perceptual_roughness: 0.6,
+            ..default()
+        }),
+        legs: mats.add(StandardMaterial {
+            base_color: hex("5a3d7a"),
+            perceptual_roughness: 0.7,
+            ..default()
+        }),
+        petal: mats.add(StandardMaterial {
+            base_color: hex("ff6fa8"),
+            perceptual_roughness: 0.5,
             ..default()
         }),
         particle: pm,
@@ -1665,6 +1685,7 @@ fn spawn_walker(commands: &mut Commands, kit: &Kit, id: u32) -> Entity {
             Visibility::default(),
         ))
         .with_children(|p| {
+            // Upper body: tunic, head, face and a blossom tuft. Local origin sits at the hips.
             p.spawn((
                 Part(PartKind::Body),
                 Transform::from_xyz(0.0, 0.34, 0.0),
@@ -1672,76 +1693,97 @@ fn spawn_walker(commands: &mut Commands, kit: &Kit, id: u32) -> Entity {
             ))
             .with_children(|b| {
                 b.spawn((
-                    Mesh3d(sp()),
+                    Mesh3d(kit.capsule.clone()),
                     MeshMaterial3d(kit.body.clone()),
-                    Transform::from_scale(Vec3::new(0.3, 0.32, 0.28)),
+                    Transform::from_xyz(0.0, 0.02, 0.0).with_scale(Vec3::new(0.15, 0.13, 0.13)),
                 ));
                 b.spawn((
                     Mesh3d(sp()),
                     MeshMaterial3d(kit.belly.clone()),
-                    Transform::from_xyz(0.0, -0.05, 0.12).with_scale(Vec3::new(0.21, 0.22, 0.18)),
+                    Transform::from_xyz(0.0, 0.11, 0.06).with_scale(Vec3::new(0.09, 0.03, 0.08)),
+                ));
+                b.spawn((
+                    Mesh3d(sp()),
+                    MeshMaterial3d(kit.skin.clone()),
+                    Transform::from_xyz(0.0, 0.3, 0.0).with_scale(Vec3::new(0.16, 0.155, 0.15)),
                 ));
                 for s in [-1.0f32, 1.0] {
                     b.spawn((
                         Mesh3d(sp()),
                         MeshMaterial3d(kit.white.clone()),
-                        Transform::from_xyz(s * 0.11, 0.09, 0.22).with_scale(Vec3::splat(0.085)),
+                        Transform::from_xyz(s * 0.06, 0.32, 0.12)
+                            .with_scale(Vec3::new(0.045, 0.055, 0.04)),
                     ));
                     b.spawn((
                         Mesh3d(sp()),
                         MeshMaterial3d(kit.black.clone()),
-                        Transform::from_xyz(s * 0.11, 0.09, 0.29).with_scale(Vec3::splat(0.045)),
+                        Transform::from_xyz(s * 0.058, 0.32, 0.155).with_scale(Vec3::splat(0.026)),
                     ));
                 }
                 b.spawn((
-                    Mesh3d(kit.cyl.clone()),
-                    MeshMaterial3d(kit.leaf.clone()),
-                    Transform::from_xyz(0.0, 0.34, 0.0).with_scale(Vec3::new(0.018, 0.12, 0.018)),
+                    Mesh3d(sp()),
+                    MeshMaterial3d(kit.feet.clone()),
+                    Transform::from_xyz(0.0, 0.255, 0.145)
+                        .with_scale(Vec3::new(0.035, 0.012, 0.01)),
                 ));
+                // Blossom tuft on the head.
+                for k in 0..5 {
+                    let a = k as f32 * TAU / 5.0;
+                    b.spawn((
+                        Mesh3d(sp()),
+                        MeshMaterial3d(kit.petal.clone()),
+                        Transform::from_xyz(a.cos() * 0.06, 0.47, a.sin() * 0.06)
+                            .with_rotation(Quat::from_rotation_y(-a) * Quat::from_rotation_z(0.5))
+                            .with_scale(Vec3::new(0.07, 0.03, 0.045)),
+                    ));
+                }
                 b.spawn((
                     Mesh3d(sp()),
-                    MeshMaterial3d(kit.leaf.clone()),
-                    Transform::from_xyz(0.07, 0.41, 0.0)
-                        .with_rotation(Quat::from_rotation_z(-0.5))
-                        .with_scale(Vec3::new(0.09, 0.035, 0.05)),
-                ));
-                b.spawn((
-                    Mesh3d(sp()),
-                    MeshMaterial3d(kit.leaf.clone()),
-                    Transform::from_xyz(-0.06, 0.39, 0.0)
-                        .with_rotation(Quat::from_rotation_z(0.6))
-                        .with_scale(Vec3::new(0.07, 0.03, 0.045)),
+                    MeshMaterial3d(kit.helmet.clone()),
+                    Transform::from_xyz(0.0, 0.49, 0.0).with_scale(Vec3::splat(0.035)),
                 ));
                 b.spawn((
                     Part(PartKind::Helmet),
                     Mesh3d(sp()),
                     MeshMaterial3d(kit.helmet.clone()),
-                    Transform::from_xyz(0.0, 0.17, 0.0).with_scale(Vec3::new(0.27, 0.17, 0.26)),
+                    Transform::from_xyz(0.0, 0.36, 0.0).with_scale(Vec3::new(0.175, 0.12, 0.17)),
                     Visibility::Hidden,
                 ));
                 b.spawn((
                     Part(PartKind::Band),
                     Mesh3d(kit.torus.clone()),
                     MeshMaterial3d(kit.band.clone()),
-                    Transform::from_xyz(0.0, -0.08, 0.0).with_scale(Vec3::new(0.3, 0.25, 0.28)),
+                    Transform::from_xyz(0.0, -0.04, 0.0).with_scale(Vec3::new(0.16, 0.2, 0.15)),
                     Visibility::Hidden,
                 ));
             });
+            // Legs with little boots.
             for (k, s) in [(PartKind::FootL, -1.0f32), (PartKind::FootR, 1.0)] {
                 p.spawn((
                     Part(k),
-                    Mesh3d(sp()),
-                    MeshMaterial3d(kit.feet.clone()),
-                    Transform::from_xyz(s * 0.12, 0.06, 0.03)
-                        .with_scale(Vec3::new(0.09, 0.07, 0.12)),
-                ));
+                    Transform::from_xyz(s * 0.07, 0.26, 0.0),
+                    Visibility::default(),
+                ))
+                .with_children(|l| {
+                    l.spawn((
+                        Mesh3d(kit.capsule.clone()),
+                        MeshMaterial3d(kit.legs.clone()),
+                        Transform::from_xyz(0.0, -0.11, 0.0).with_scale(Vec3::new(0.05, 0.1, 0.05)),
+                    ));
+                    l.spawn((
+                        Mesh3d(sp()),
+                        MeshMaterial3d(kit.feet.clone()),
+                        Transform::from_xyz(0.0, -0.225, 0.03)
+                            .with_scale(Vec3::new(0.06, 0.04, 0.085)),
+                    ));
+                });
             }
             for (k, s) in [(PartKind::HandL, -1.0f32), (PartKind::HandR, 1.0)] {
                 p.spawn((
                     Part(k),
                     Mesh3d(sp()),
-                    MeshMaterial3d(kit.body.clone()),
-                    Transform::from_xyz(s * 0.3, 0.32, 0.04).with_scale(Vec3::splat(0.075)),
+                    MeshMaterial3d(kit.skin.clone()),
+                    Transform::from_xyz(s * 0.2, 0.3, 0.02).with_scale(Vec3::splat(0.05)),
                 ));
             }
             p.spawn((
@@ -1765,14 +1807,14 @@ fn spawn_walker(commands: &mut Commands, kit: &Kit, id: u32) -> Entity {
                 Part(PartKind::Carry),
                 Mesh3d(kit.cube.clone()),
                 MeshMaterial3d(kit.helmet.clone()),
-                Transform::from_xyz(0.0, 0.3, 0.34).with_scale(Vec3::splat(0.16)),
+                Transform::from_xyz(0.0, 0.32, 0.22).with_scale(Vec3::splat(0.14)),
                 Visibility::Hidden,
             ));
             p.spawn((
                 Part(PartKind::Bomb),
                 Mesh3d(sp()),
                 MeshMaterial3d(kit.bomb.clone()),
-                Transform::from_xyz(0.0, 1.0, 0.0).with_scale(Vec3::splat(0.1)),
+                Transform::from_xyz(0.0, 1.12, 0.0).with_scale(Vec3::splat(0.1)),
                 Visibility::Hidden,
                 NotShadowCaster,
             ));
@@ -1877,7 +1919,7 @@ fn sync_walkers(
         }
         tf.translation = pos;
         tf.rotation = Quat::from_rotation_y(wv.yaw);
-        tf.scale = scale * 1.3;
+        tf.scale = scale * 1.45;
 
         let bob = if walking {
             wv.phase.sin().abs() * 0.05
@@ -1907,23 +1949,23 @@ fn sync_walkers(
                         swing * 0.3
                     });
                 }
-                PartKind::FootL => pt.translation.z = 0.03 + swing,
-                PartKind::FootR => pt.translation.z = 0.03 - swing,
+                PartKind::FootL => pt.rotation = Quat::from_rotation_x(-swing * 4.0),
+                PartKind::FootR => pt.rotation = Quat::from_rotation_x(swing * 4.0),
                 PartKind::HandL | PartKind::HandR => {
                     let s = if part.0 == PartKind::HandL { -1.0 } else { 1.0 };
                     pt.translation = match w.state {
-                        State::Blocking => Vec3::new(s * 0.44, 0.52, 0.02),
-                        State::Falling if !gliding => Vec3::new(s * 0.3, 0.68, 0.0),
+                        State::Blocking => Vec3::new(s * 0.34, 0.47, 0.02),
+                        State::Falling if !gliding => Vec3::new(s * 0.2, 0.74, 0.0),
                         State::Climbing => {
-                            Vec3::new(s * 0.16, 0.55 + (t * 12.0 + s).sin() * 0.08, 0.3)
+                            Vec3::new(s * 0.12, 0.55 + (t * 12.0 + s).sin() * 0.08, 0.2)
                         }
                         State::Tunnel => Vec3::new(
                             s * 0.16,
                             0.34,
                             0.3 + (t * 14.0 + s * 1.5).sin().max(0.0) * 0.15,
                         ),
-                        State::Stairs | State::Bridge => Vec3::new(s * 0.14, 0.32, 0.3),
-                        _ => Vec3::new(s * 0.3, 0.32 + bob, 0.04 - swing * s),
+                        State::Stairs | State::Bridge => Vec3::new(s * 0.1, 0.32, 0.2),
+                        _ => Vec3::new(s * 0.2, 0.3 + bob, 0.02 - swing * s * 1.5),
                     };
                 }
                 PartKind::Parasol => {
